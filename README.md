@@ -60,13 +60,13 @@ The agent runs the same commands, reads only the focused JSON, and cites file pa
 
 ## Download Code Atlas
 
-The current version documented here is **v1.6.0**. The [Releases page](https://github.com/mohamad-tn/code-atlas/releases) provides versioned downloads. The **skill ZIP** contains the agent skill and its scanner scripts; the **source ZIP** contains the complete repository, including tests and the CLI package. These are source files, not a native installer or a precompiled executable.
+The current version documented here is **v1.7.0**. The [Releases page](https://github.com/mohamad-tn/code-atlas/releases) provides versioned downloads. The **skill ZIP** contains the agent skill and its scanner scripts; the **source ZIP** contains the complete repository, including tests and the CLI package. These are source files, not a native installer or a precompiled executable.
 
-- [Download the v1.6.0 skill ZIP](https://github.com/mohamad-tn/code-atlas/releases/download/v1.6.0/code-atlas-skill-v1.6.0.zip)
-- [Download the v1.6.0 source ZIP](https://github.com/mohamad-tn/code-atlas/archive/refs/tags/v1.6.0.zip)
+- [Download the v1.7.0 skill ZIP](https://github.com/mohamad-tn/code-atlas/releases/download/v1.7.0/code-atlas-skill-v1.7.0.zip)
+- [Download the v1.7.0 source ZIP](https://github.com/mohamad-tn/code-atlas/archive/refs/tags/v1.7.0.zip)
 - [Open all releases and checksums](https://github.com/mohamad-tn/code-atlas/releases)
 
-The release workflow publishes `SHA256SUMS` alongside the skill ZIP. On Linux, after downloading both files into the same directory, verify with `sha256sum -c SHA256SUMS`. On macOS use `shasum -a 256 -c SHA256SUMS`. On Windows, compare the expected value in `SHA256SUMS` with `(Get-FileHash .\code-atlas-skill-v1.6.0.zip -Algorithm SHA256).Hash` (hexadecimal letter case does not matter). Only run downloads from a release you trust.
+The release workflow publishes `SHA256SUMS` alongside the skill ZIP. On Linux, after downloading both files into the same directory, verify with `sha256sum -c SHA256SUMS`. On macOS use `shasum -a 256 -c SHA256SUMS`. On Windows, compare the expected value in `SHA256SUMS` with `(Get-FileHash .\code-atlas-skill-v1.7.0.zip -Algorithm SHA256).Hash` (hexadecimal letter case does not matter). Only run downloads from a release you trust.
 
 ## Requirements and platform support
 
@@ -99,7 +99,7 @@ Use this when you want an AI agent to invoke Code Atlas as a skill. The general 
 **Linux / macOS (Bash):**
 
 ```bash
-git clone --depth 1 --branch v1.6.0 https://github.com/mohamad-tn/code-atlas.git
+git clone --depth 1 --branch v1.7.0 https://github.com/mohamad-tn/code-atlas.git
 mkdir -p "$HOME/.claude/skills"
 cp -R code-atlas/skills/code-atlas "$HOME/.claude/skills/code-atlas"
 ```
@@ -109,7 +109,7 @@ Change the destination to the location for your agent, or use a project-local fo
 **Windows PowerShell:**
 
 ```powershell
-git clone --depth 1 --branch v1.6.0 https://github.com/mohamad-tn/code-atlas.git
+git clone --depth 1 --branch v1.7.0 https://github.com/mohamad-tn/code-atlas.git
 New-Item -ItemType Directory -Force "$HOME\.claude\skills" | Out-Null
 Copy-Item -Recurse -Force ".\code-atlas\skills\code-atlas" "$HOME\.claude\skills\code-atlas"
 ```
@@ -267,6 +267,12 @@ The scanner reads `.py`, `.ts`, `.tsx`, `.mts`, `.cts`, `.js`, `.jsx`, `.mjs`, `
 Framework labels for Next.js, Angular, React, Node servers, ASP.NET and ABP are heuristics based on imports or text patterns, not project-wide semantic analysis. This is a static regex-based mapper—not a compiler, language server, runtime tracer or coverage tool. Dynamic imports, reflection, string-based dependency injection, generated code, nested path configs and many workspace/package resolution patterns may be missed. Java, Rust, Ruby and unlisted languages are not parsed. Treat edges and architecture warnings as leads to verify in source; “not detected” does not prove that a relationship does not exist. See [`framework-adapters.md`](skills/code-atlas/references/framework-adapters.md).
 
 Inside Git, file selection uses tracked files plus unignored untracked files and respects Git excludes. Outside Git (or if Git file listing fails), it falls back to a filesystem walk and does **not** reproduce `.gitignore` rules; fixed build/vendor folders, symlinks and files over 1 MB are skipped in either mode. `--since` is available only for a Git repository with the requested ref.
+
+## Safe test-selection boundaries
+
+When `scan --since` runs with `--root` inside a monorepo, Git paths are scoped to that nested directory before they are matched to graph files. Changes outside the scan root are listed as `outside-scan-root`; changed paths inside it that are not in the graph are listed as `not-indexed`. This includes manifests and other unsupported file types. Deleted indexed files remain impact targets for the current delta, using their previous dependency edges to find surviving dependents.
+
+If `.code-atlas/delta-pending.json` sets `full_suite_recommended` to `true`, the detected test list may be incomplete. Review `unmapped_changes` and `deleted`, then run the full relevant test suite before narrowing CI. This guard is deliberately conservative; it does not claim test coverage or prove that a selected subset passes. The evidence behind this change is summarized in [COMMUNITY_RESEARCH.md](COMMUNITY_RESEARCH.md).
 
 ## Privacy and security
 
