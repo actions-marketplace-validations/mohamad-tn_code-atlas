@@ -10,6 +10,7 @@ All notable changes follow [Keep a Changelog](https://keepachangelog.com/) and [
 - Add a `notice` field to `delta-pending.json`, cap event labels at 128 characters, and strip control and bidirectional characters from paths in Markdown output (Python and Node).
 - Pin the documented Git install and GitHub Action to a full commit SHA, document SHA-256 verification of release ZIPs, and mark `v1` as a moving convenience tag (Snyk W012).
 - `install_hooks.sh` now previews by default and installs only with `--yes`; it prints the exact block it adds and how to remove it (Snyk W013).
+- Pass Action inputs to shell steps through environment variables, and escape boundary rule names and drift warnings in PR summaries (Python and Node).
 
 ## [1.6.0] - 2026-12-12
 
