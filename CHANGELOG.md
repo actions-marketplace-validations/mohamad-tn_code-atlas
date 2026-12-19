@@ -14,6 +14,8 @@ All notable changes follow [Keep a Changelog](https://keepachangelog.com/) and [
 - Add local Git-history and CODEOWNERS reviewer suggestions to PR summaries in Python and Node; `--no-reviewers` opts out, and no network calls are made.
 - Resolve imports between uniquely named npm, Yarn and pnpm workspace packages using `package.json` exports, standard root entry fields and indexed package subpaths; preserve tsconfig alias precedence and Python/Node parity.
 - Document workspace resolution formats and static-analysis limitations in both READMEs, the skill and references.
+- Added an opt-in, zero-dependency MCP stdio server in Python and Node.js with read-only `impact`, `brief`, `context_slice` and `check` tools.
+- Added modern and legacy MCP protocol support, Python/Node-parity protocol tests, and bilingual setup documentation. MCP sanitization has a 2,000-value work budget, a 1,000,000-byte input-line cap and a 400,000-byte serialized tool-payload cap.
 
 ### Improved
 - Avoid recommending the full suite for documentation-only deltas (`*.md`, root `docs/**`, `LICENSE`) while keeping the recommendation for manifests and unindexed source files.
@@ -26,6 +28,7 @@ All notable changes follow [Keep a Changelog](https://keepachangelog.com/) and [
 - Detect current `bun.lock` projects when suggesting tests and reject unsupported `brief` options consistently in Python and Node.
 - Improved dashboard keyboard navigation, focus restoration, modal focus containment, localized control states and full-path file names.
 - Raised light-theme muted and accent text colors to meet 4.5:1 contrast against declared page and card surfaces.
+- Added required modern discovery and tool-list cache metadata, corrected client metadata validation, and aligned Python/Node handling of request IDs, boundary fallbacks and malformed input.
 
 ### Documentation
 - Linked the accessibility statements from both READMEs and the Pages landing page, and synchronized the Pages demo and polyglot dashboard snapshots with the shared viewer.

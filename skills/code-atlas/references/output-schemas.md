@@ -49,6 +49,17 @@ The Markdown summary adds **Suggested reviewers** when local suggestions are ava
 
 The CODEOWNERS reader is bounded to 1 MB and 500 lines, with a 4,096-character total pattern budget. It supports common `*`, `**` and `?` globs and ignores unsupported syntax such as bracket classes, backslashes and leading `!`. Reviewer lookup considers up to 100 sorted affected paths and 8,192 path characters; the summary shows at most five owners and five contributors per category. Names are sanitized as untrusted Markdown text.
 
+## MCP stdio tool results
+
+The opt-in `mcp --root DIR` command writes no repository files. Modern MCP calls wrap each tool payload in `resultType: "complete"`, `content`, `structuredContent` and `isError`; the text content is serialized JSON matching `structuredContent`. Modern discovery and `tools/list` responses also include `ttlMs: 0` and `cacheScope: "private"`. The legacy 2025-11-25 protocol omits `resultType`. All tool payloads include an untrusted-data notice.
+
+- `impact`: `{targets, impacted, tests, untested_targets, truncated, notice}`. Each list is capped at 100 entries.
+- `brief`: `{files, edges, contexts, most_referenced, detected_test_files, boundary_config, test_command, test_command_note, truncated, notice}`. Contexts and detected test files are capped at 20; incoming-relationship rows are capped at 10. `test_command` is always `null` because graph metadata does not identify safe commands.
+- `context_slice`: `{file, lang, framework, symbols, depends_on, used_by, publishes, consumes, tests, impacted_count, drift, notes, truncated, notice}`. Caps are 40 symbols/drift/publish/consume values, 30 direct dependencies/users and 20 tests. This tool does not write `.code-atlas/context-slice.json`.
+- `check`: `{configured, config, ok, violation_count, violations, truncated, notice}`. Violations are capped at 100. If no boundary file exists, the result is `configured: false`, `ok: true`, and an empty violation list.
+
+Invalid inputs or failed graph/config reads set `isError: true`. A successful check with violations sets `isError: false` and `ok: false`. The transport strips control and bidirectional formatting characters, caps strings at 1,024 characters (keys at 128), bounds collections and stops sanitizing after 2,000 values. Nested or depth-truncated data contains a `[truncated]` marker or `truncated: true`. If the sanitized JSON tool payload exceeds 400,000 UTF-8 bytes, the server returns a bounded error instead. Input lines are capped at 1,000,000 bytes and JSON nesting at 64 levels; numeric IDs are limited to safe integers or finite fractions. See [`mcp-server.md`](mcp-server.md) for invocation and protocol details.
+
 ## `.code-atlas/context-slice.json` (written by `slice <file>`)
 
 `{file, lang, framework, symbols[≤40], depends_on[≤30], used_by[≤30], publishes, consumes, tests[≤20], impacted_count, drift, notes}`.
