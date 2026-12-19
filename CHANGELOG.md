@@ -10,12 +10,18 @@ All notable changes follow [Keep a Changelog](https://keepachangelog.com/) and [
 - `check` now reports shortest detected import/type-reference cycle paths and supports baselines so existing cycles and boundary violations do not fail checks.
 - The GitHub Action preserves its boundary-only failure gate while still reporting cycles; baseline/config paths are sanitized in human-readable check output.
 - Added Python/Node parity tests and documented cycle checks and baseline workflows in English, Arabic, the skill, and output schemas.
+- Added English and Arabic accessibility statements and a dedicated public issue form for accessibility barriers.
 
 ### Security
 - Sanitize and cap repository-derived brief strings, including unpaired Unicode surrogates; suggested test commands are review-only and are never executed.
 
 ### Fixed
 - Detect current `bun.lock` projects when suggesting tests and reject unsupported `brief` options consistently in Python and Node.
+- Improved dashboard keyboard navigation, focus restoration, modal focus containment, localized control states and full-path file names.
+- Raised light-theme muted and accent text colors to meet 4.5:1 contrast against declared page and card surfaces.
+
+### Documentation
+- Linked the accessibility statements from both READMEs and the Pages landing page, and synchronized the Pages demo and polyglot dashboard snapshots with the shared viewer.
 
 ## [1.7.0] - 2026-12-14
 
