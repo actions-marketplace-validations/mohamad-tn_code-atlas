@@ -11,6 +11,7 @@ All notable changes follow [Keep a Changelog](https://keepachangelog.com/) and [
 - The GitHub Action preserves its boundary-only failure gate while still reporting cycles; baseline/config paths are sanitized in human-readable check output.
 - Added Python/Node parity tests and documented cycle checks and baseline workflows in English, Arabic, the skill, and output schemas.
 - Added English and Arabic accessibility statements and a dedicated public issue form for accessibility barriers.
+- Add local Git-history and CODEOWNERS reviewer suggestions to PR summaries in Python and Node; `--no-reviewers` opts out, and no network calls are made.
 
 ### Improved
 - Avoid recommending the full suite for documentation-only deltas (`*.md`, root `docs/**`, `LICENSE`) while keeping the recommendation for manifests and unindexed source files.
