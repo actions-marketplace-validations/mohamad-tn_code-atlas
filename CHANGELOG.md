@@ -12,6 +12,10 @@ All notable changes follow [Keep a Changelog](https://keepachangelog.com/) and [
 - Added Python/Node parity tests and documented cycle checks and baseline workflows in English, Arabic, the skill, and output schemas.
 - Added English and Arabic accessibility statements and a dedicated public issue form for accessibility barriers.
 
+### Improved
+- Avoid recommending the full suite for documentation-only deltas (`*.md`, root `docs/**`, `LICENSE`) while keeping the recommendation for manifests and unindexed source files.
+- Documented the refined recommendation in the Python and Node scanners, both READMEs, the skill and the output schema.
+
 ### Security
 - Sanitize and cap repository-derived brief strings, including unpaired Unicode surrogates; suggested test commands are review-only and are never executed.
 
