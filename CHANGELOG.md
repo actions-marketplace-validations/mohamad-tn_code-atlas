@@ -12,6 +12,8 @@ All notable changes follow [Keep a Changelog](https://keepachangelog.com/) and [
 - Added Python/Node parity tests and documented cycle checks and baseline workflows in English, Arabic, the skill, and output schemas.
 - Added English and Arabic accessibility statements and a dedicated public issue form for accessibility barriers.
 - Add local Git-history and CODEOWNERS reviewer suggestions to PR summaries in Python and Node; `--no-reviewers` opts out, and no network calls are made.
+- Resolve imports between uniquely named npm, Yarn and pnpm workspace packages using `package.json` exports, standard root entry fields and indexed package subpaths; preserve tsconfig alias precedence and Python/Node parity.
+- Document workspace resolution formats and static-analysis limitations in both READMEs, the skill and references.
 
 ### Improved
 - Avoid recommending the full suite for documentation-only deltas (`*.md`, root `docs/**`, `LICENSE`) while keeping the recommendation for manifests and unindexed source files.
