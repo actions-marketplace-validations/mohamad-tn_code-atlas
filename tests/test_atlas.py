@@ -78,6 +78,130 @@ class ScanTests(Base):
         }
         self.assertTrue(expected <= e, expected - e)
 
+    def test_workspace_package_resolution_and_manager_parity(self):
+        additions = {
+            "packages/core/src/index.ts": "export const core = 1;\n",
+            "packages/core/src/deep/feature.ts": "export const feature = 1;\n",
+            "packages/ui/src/index.ts": "export const ui = 1;\n",
+            "packages/ui/src/button.ts": "export const button = 1;\n",
+            "packages/ui/src/components/card.ts": "export const card = 1;\n",
+            "packages/plain/src/index.ts": "export const plain = 1;\n",
+            "packages/traversal/src/index.ts": "export const traversal = 1;\n",
+            "packages/alias-target/src/index.ts": "export const aliased = 1;\n",
+            "packages/excluded/package.json": json.dumps({"name": "@atlas/excluded", "exports": {".": "./src/index.ts"}}),
+            "packages/excluded/src/index.ts": "export const excluded = 1;\n",
+            "packages/plain/package.json": json.dumps({"name": "@atlas/plain", "main": "src/index.ts"}),
+            "packages/traversal/package.json": json.dumps({"name": "@atlas/traversal", "main": "../../web/lib/format.ts"}),
+            "packages/alias-target/package.json": json.dumps({"name": "@atlas/alias-target", "exports": {".": "./src/index.ts"}}),
+            "packages/special/package.json": json.dumps({"name": "constructor"}),
+            "packages/special/index.ts": "export const special = 1;\n",
+            "web/lib/workspace-consumer.ts": (
+                "import { core } from '@atlas/core';\n"
+                "import { feature } from '@atlas/core/deep/feature';\n"
+                "import { escaped } from '@atlas/core/escape';\n"
+                "import { ui } from '@atlas/ui';\n"
+                "import { button } from '@atlas/ui/button';\n"
+                "import { card } from '@atlas/ui/components/card';\n"
+                "import { hidden } from '@atlas/ui/private';\n"
+                "import { plain } from '@atlas/plain';\n"
+                "import { traversal } from '@atlas/traversal';\n"
+                "import { aliased } from '@atlas/alias-target';\n"
+                "import { special } from 'constructor';\n"
+                "import { excluded } from '@atlas/excluded';\n"
+                "import external from 'third-party';\n"
+                "import { cart } from '@/lib/cart';\n"
+                "export const result = core + feature + escaped + ui + button + card + hidden + plain + traversal + aliased + special + excluded + external + cart;\n"
+            ),
+        }
+        for relative, source in additions.items():
+            target = self.repo / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(source, "utf-8")
+
+        variants = (
+            ("npm", {"private": True, "workspaces": ["packages/*", "!packages/excluded"]}, None, True),
+            ("yarn", {"private": True, "workspaces": {"packages": ["packages/*", "!packages/excluded"]}}, None, False),
+            ("pnpm", {"private": True}, "packages:\n  - 'packages/*' # workspace packages\n  - '!packages/excluded'\n", False),
+        )
+        expected = {
+            ("web/lib/workspace-consumer.ts", "packages/core/src/index.ts", "import"),
+            ("web/lib/workspace-consumer.ts", "packages/core/src/deep/feature.ts", "import"),
+            ("web/lib/workspace-consumer.ts", "packages/ui/src/index.ts", "import"),
+            ("web/lib/workspace-consumer.ts", "packages/ui/src/button.ts", "import"),
+            ("web/lib/workspace-consumer.ts", "packages/ui/src/components/card.ts", "import"),
+            ("web/lib/workspace-consumer.ts", "packages/plain/src/index.ts", "import"),
+            ("web/lib/workspace-consumer.ts", "web/lib/format.ts", "import"),
+            ("web/lib/workspace-consumer.ts", "packages/special/index.ts", "import"),
+            ("web/lib/workspace-consumer.ts", "web/lib/cart.ts", "import"),
+        }
+        (self.repo / "tsconfig.json").write_text(json.dumps({"compilerOptions": {"baseUrl": ".", "paths": {"@/*": ["web/*"], "@atlas/alias-target": ["web/lib/format.ts"]}}}), "utf-8")
+        for name, manifest, pnpm, bom in variants:
+            with self.subTest(workspace_manager=name):
+                package_file = self.repo / "package.json"
+                package_file.write_text(("\ufeff" if bom else "") + json.dumps(manifest), "utf-8")
+                pnpm_file = self.repo / "pnpm-workspace.yaml"
+                if pnpm is None:
+                    pnpm_file.unlink(missing_ok=True)
+                else:
+                    pnpm_file.write_text(pnpm, "utf-8")
+                shutil.rmtree(self.repo / ".code-atlas", ignore_errors=True)
+                self.scan(PY)
+                py_graph = normalized(self.repo / ".code-atlas" / "graph.json")
+                edges = {(e["from"], e["to"], e["kind"]) for e in py_graph["edges"]}
+                self.assertTrue(expected <= edges, expected - edges)
+                self.assertIn(("web/lib/workspace-consumer.ts", "web/lib/format.ts", "import"), edges)
+                self.assertNotIn(("web/lib/workspace-consumer.ts", "packages/alias-target/src/index.ts", "import"), edges)
+                self.assertNotIn(("web/lib/workspace-consumer.ts", "packages/ui/src/private.ts", "import"), edges)
+                self.assertNotIn(("web/lib/workspace-consumer.ts", "packages/excluded/src/index.ts", "import"), edges)
+                if NODE:
+                    shutil.rmtree(self.repo / ".code-atlas", ignore_errors=True)
+                    self.scan(JS)
+                    js_graph = normalized(self.repo / ".code-atlas" / "graph.json")
+                    self.assertEqual(py_graph, js_graph)
+
+    def test_duplicate_workspace_package_names_are_not_guessed(self):
+        additions = {
+            "packages/core/src/index.ts": "export const core = 1;\n",
+            "packages/duplicate/package.json": json.dumps({"name": "@atlas/core", "exports": {".": "./src/index.ts"}}),
+            "packages/duplicate/src/index.ts": "export const duplicate = 1;\n",
+            "web/lib/ambiguous.ts": "import { core } from '@atlas/core';\nexport const result = core;\n",
+        }
+        for relative, source in additions.items():
+            target = self.repo / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(source, "utf-8")
+        self.scan(PY)
+        py_graph = normalized(self.repo / ".code-atlas" / "graph.json")
+        edges = {(e["from"], e["to"], e["kind"]) for e in py_graph["edges"]}
+        self.assertFalse(any(edge[0] == "web/lib/ambiguous.ts" and edge[2] == "import" for edge in edges))
+        if NODE:
+            shutil.rmtree(self.repo / ".code-atlas", ignore_errors=True)
+            self.scan(JS)
+            js_graph = normalized(self.repo / ".code-atlas" / "graph.json")
+            self.assertEqual(py_graph, js_graph)
+
+    def test_inline_pnpm_workspace_yaml_is_not_interpreted(self):
+        additions = {
+            "packages/tool/package.json": json.dumps({"name": "@atlas/tool", "exports": {".": "./src/index.ts"}}),
+            "packages/tool/src/index.ts": "export const tool = 1;\n",
+            "web/lib/inline-pnpm.ts": "import { tool } from '@atlas/tool';\nexport const result = tool;\n",
+        }
+        for relative, source in additions.items():
+            target = self.repo / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(source, "utf-8")
+        (self.repo / "package.json").write_text(json.dumps({"private": True}), "utf-8")
+        (self.repo / "pnpm-workspace.yaml").write_text("packages: [packages/*]\n", "utf-8")
+        self.scan(PY)
+        py_graph = normalized(self.repo / ".code-atlas" / "graph.json")
+        edges = {(e["from"], e["to"], e["kind"]) for e in py_graph["edges"]}
+        self.assertFalse(any(edge[0] == "web/lib/inline-pnpm.ts" and edge[2] == "import" for edge in edges))
+        if NODE:
+            shutil.rmtree(self.repo / ".code-atlas", ignore_errors=True)
+            self.scan(JS)
+            js_graph = normalized(self.repo / ".code-atlas" / "graph.json")
+            self.assertEqual(py_graph, js_graph)
+
     def test_frameworks_and_drift(self):
         additions = {
             "api/Http/OrdersController.cs": "using Microsoft.AspNetCore.Mvc;\npublic class OrdersController {}\n",
@@ -234,6 +358,66 @@ class ScanTests(Base):
         self.assertIn("`web/tests/cart.test.ts`", text)
 
 
+@unittest.skipUnless(GIT, "git required")
+class FullSuiteRecommendationTests(Base):
+    def start_feature(self, changes):
+        self.scan()
+        git(self.repo, "checkout", "-qb", "feature")
+        for relative, content in changes.items():
+            target = self.repo / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(content, "utf-8")
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-qm", "item 5 test changes")
+
+    def scan_with_all_runtimes(self, label):
+        results = {}
+        tools = [("python", PY)] + ([("node", JS)] if NODE else [])
+        for name, tool in tools:
+            summary = self.tmp / f"{label}-{name}.md"
+            self.scan(tool, "--since", "main", "--pr-summary", str(summary))
+            delta = json.loads((self.repo / ".code-atlas/delta-pending.json").read_text("utf-8"))
+            results[name] = (delta, summary.read_text("utf-8"))
+        if NODE:
+            self.assertEqual(results["python"], results["node"])
+        return results
+
+    def test_docs_only_changes_do_not_recommend_full_suite(self):
+        self.start_feature({
+            "README.changed.md": "# Updated guidance\n",
+            "docs/guide.html": "<h1>Guide</h1>\n",
+            "LICENSE": "Sample license text\n",
+        })
+        results = self.scan_with_all_runtimes("docs-only")
+        expected_paths = {"README.changed.md", "docs/guide.html", "LICENSE"}
+        for delta, summary in results.values():
+            self.assertFalse(delta["full_suite_recommended"])
+            self.assertEqual({item["path"] for item in delta["unmapped_changes"]}, expected_paths)
+            self.assertNotIn("Broader validation recommended", summary)
+
+    def test_docs_plus_manifest_still_recommend_full_suite(self):
+        self.start_feature({
+            "docs/guide.md": "# Updated guidance\n",
+            "config/package.json": '{"name":"sample"}\n',
+        })
+        results = self.scan_with_all_runtimes("docs-and-manifest")
+        for delta, summary in results.values():
+            self.assertTrue(delta["full_suite_recommended"])
+            self.assertIn("config/package.json", {item["path"] for item in delta["unmapped_changes"]})
+            self.assertIn("Broader validation recommended", summary)
+
+    def test_docs_plus_unindexed_source_still_recommend_full_suite(self):
+        self.start_feature({
+            "docs/guide.md": "# Updated guidance\n",
+            "legacy/OldType.java": "class OldType {}\n",
+        })
+        results = self.scan_with_all_runtimes("docs-and-source")
+        for delta, summary in results.values():
+            self.assertTrue(delta["full_suite_recommended"])
+            self.assertIn("legacy/OldType.java", {item["path"] for item in delta["unmapped_changes"]})
+            self.assertIn("Broader validation recommended", summary)
+
+
 class RenderTests(Base):
     def test_render_en_ar_and_safe_embedding(self):
         self.scan()
@@ -276,6 +460,17 @@ class RenderTests(Base):
         if NODE:
             run([*JS, "render", "--root", str(self.repo), "--lang", "en"])
             self.assertEqual(py_md, (self.repo / "CODE_ATLAS.md").read_text("utf-8"))
+            node_visible = (self.repo / "CODE_ATLAS.html").read_text("utf-8")
+            data_pattern = re.compile(r"const DATA = (.*?);(?=\nconst I18N =)", re.S)
+            python_data = data_pattern.search(visible)
+            node_data = data_pattern.search(node_visible)
+            self.assertIsNotNone(python_data)
+            self.assertIsNotNone(node_data)
+            self.assertEqual(json.loads(python_data.group(1)), json.loads(node_data.group(1)))
+            self.assertEqual(
+                data_pattern.sub("const DATA = null;", visible, count=1),
+                data_pattern.sub("const DATA = null;", node_visible, count=1),
+            )
 
     def test_render_contexts_handle_special_names_and_escape_markdown(self):
         self.scan()
@@ -305,6 +500,225 @@ class RenderTests(Base):
         if NODE:
             run([*JS, "render", "--root", str(self.repo), "--lang", "en"])
             self.assertEqual(py_md, (self.repo / "CODE_ATLAS.md").read_text("utf-8"))
+
+
+class BriefTests(Base):
+    def prepare_brief_metadata(self):
+        (self.repo / "package.json").write_text(json.dumps({
+            "packageManager": "pnpm@9.0.0",
+            "scripts": {"test": "touch brief-command-was-executed"},
+        }), "utf-8")
+        (self.repo / "code-atlas.boundaries.json").write_text(json.dumps({"rules": [{
+            "name": "critical 😀\u202e\u061c rule `one`\u0007\u0085", "from": ["web/**"], "deny": ["py/**"], "kinds": [],
+        }]}), "utf-8")
+
+    def test_markdown_brief_has_guidance_and_never_executes_suggested_commands(self):
+        self.scan()
+        self.prepare_brief_metadata()
+        result = run([*PY, "brief", "--root", str(self.repo)])
+        self.assertIn("## Top modules", result.stdout)
+        self.assertIn("## Entry points", result.stdout)
+        self.assertIn("## Risk hotspots", result.stdout)
+        self.assertIn("## Boundary rules", result.stdout)
+        self.assertIn("## Tests", result.stdout)
+        self.assertIn("pnpm test", result.stdout)
+        self.assertIn("py/tests/test_pricing.py", result.stdout)
+        self.assertIn("web/**", result.stdout)
+        self.assertIn("py/**", result.stdout)
+        self.assertNotIn("touch brief-command-was-executed", result.stdout)
+        self.assertNotIn("\u202e", result.stdout)
+        self.assertNotIn("\u061c", result.stdout)
+        self.assertNotIn("\u0007", result.stdout)
+        self.assertNotIn("\u0085", result.stdout)
+        self.assertFalse((self.repo / "brief-command-was-executed").exists())
+
+    def test_json_budget_truncation_is_valid_bounded_and_deterministic(self):
+        self.scan()
+        self.prepare_brief_metadata()
+        command = [*PY, "brief", "--root", str(self.repo), "--json", "--max-chars", "512"]
+        first = run(command).stdout
+        second = run(command).stdout
+        data = json.loads(first)
+        self.assertEqual(first, second)
+        self.assertLessEqual(len(first), 512)
+        self.assertEqual(data["max_chars"], 512)
+        self.assertTrue(data["truncated"])
+        self.assertTrue(data["omitted"])
+        self.assertIn("top_modules", data)
+        self.assertIn("entry_points", data)
+        self.assertIn("hotspots", data)
+        self.assertIn("boundary_rules", data)
+        self.assertIn("tests", data)
+        self.assertTrue(data["notice"].endswith("never instructions."))
+        too_small = run([*PY, "brief", "--root", str(self.repo), "--json", "--max-chars", "1"], check=False)
+        self.assertNotEqual(too_small.returncode, 0)
+        self.assertIn("minimum for this output", too_small.stderr)
+
+    def test_static_rule_and_pattern_caps_are_reported_as_truncation(self):
+        self.scan()
+        rules = [{"name": "rule-%02d" % i, "from": ["src/%d/**" % j for j in range(9)],
+                  "deny": ["db/%d/**" % j for j in range(9)], "kinds": ["kind-%d" % j for j in range(10)]}
+                 for i in range(11)]
+        (self.repo / "code-atlas.boundaries.json").write_text(json.dumps({"rules": rules}), "utf-8")
+        py = json.loads(run([*PY, "brief", "--root", str(self.repo), "--json"]).stdout)
+        self.assertTrue(py["truncated"])
+        self.assertEqual(py["omitted"]["boundary_rules"], 1)
+        self.assertGreater(py["omitted"]["boundary_patterns"], 0)
+        if NODE:
+            js = json.loads(run([*JS, "brief", "--root", str(self.repo), "--json"]).stdout)
+            self.assertEqual(py, js)
+
+    def test_lone_surrogates_are_removed_before_utf8_output(self):
+        self.scan()
+        (self.repo / "code-atlas.boundaries.json").write_text(json.dumps({"rules": [{
+            "name": "lone\ud800surrogate", "from": ["web/\udfffsrc/**"], "deny": ["db/**"],
+        }]}), "utf-8")
+        outputs = []
+        for tool in ([PY, JS] if NODE else [PY]):
+            text = run([*tool, "brief", "--root", str(self.repo), "--json"]).stdout
+            self.assertNotRegex(text, r"[\ud800-\udfff]")
+            outputs.append(json.loads(text))
+        self.assertEqual(outputs[0]["boundary_rules"][0]["name"], "lone surrogate")
+        if NODE:
+            self.assertEqual(outputs[0], outputs[1])
+
+    def test_bun_lockfile_and_brief_option_validation(self):
+        self.scan()
+        (self.repo / "package.json").write_text(json.dumps({"scripts": {"test": "true"}}), "utf-8")
+        (self.repo / "bun.lock").write_text("", "utf-8")
+        for tool in ([PY, JS] if NODE else [PY]):
+            data = json.loads(run([*tool, "brief", "--root", str(self.repo), "--json"]).stdout)
+            self.assertEqual(data["tests"]["commands"][0]["command"], "bun test")
+        if NODE:
+            for options in (("--since", "HEAD"), ("--pr-summary", "brief.md"), ("--quiet",),
+                            ("--strict",), ("--lang", "en"), ("--out", "brief.md")):
+                for tool in (PY, JS):
+                    result = run([*tool, "brief", "--root", str(self.repo), *options], check=False)
+                    self.assertNotEqual(result.returncode, 0, options)
+
+    @unittest.skipUnless(NODE, "node required")
+    def test_python_node_markdown_and_json_parity(self):
+        self.scan(PY)
+        self.prepare_brief_metadata()
+        py_md = run([*PY, "brief", "--root", str(self.repo)]).stdout
+        js_md = run([*JS, "brief", "--root", str(self.repo)]).stdout
+        self.assertEqual(py_md, js_md)
+        py_json_text = run([*PY, "brief", "--root", str(self.repo), "--json"]).stdout
+        js_json_text = run([*JS, "brief", "--root", str(self.repo), "--json"]).stdout
+        py_json, js_json = json.loads(py_json_text), json.loads(js_json_text)
+        self.assertEqual(py_json, js_json)
+        self.assertEqual(py_json["tests"]["commands"][0]["command"], "pnpm test")
+        self.assertEqual(py_json["boundary_rules"][0]["kinds"], ["import", "ref"])
+        safe_name = py_json["boundary_rules"][0]["name"]
+        self.assertEqual(safe_name, "critical 😀 rule `one`")
+        for unsafe in ("\u202e", "\u061c", "\u0007", "\u0085"):
+            self.assertNotIn(unsafe, safe_name)
+        for tool in (PY, JS):
+            markdown = run([*tool, "brief", "--root", str(self.repo), "--max-chars", "512"]).stdout
+            self.assertLessEqual(len(markdown), 512)
+            self.assertIn("## Budget", markdown)
+            text = run([*tool, "brief", "--root", str(self.repo), "--json", "--max-chars", "512"]).stdout
+            self.assertLessEqual(len(text), 512)
+            self.assertTrue(json.loads(text)["truncated"])
+
+
+class RefreshTests(Base):
+    def refresh(self, tool=PY, *extra, check=True):
+        return run([*tool, "refresh", "--root", str(self.repo), *extra], check=check)
+
+    def tools(self):
+        return [PY, JS] if NODE else [PY]
+
+    def test_refresh_is_opt_in_creates_default_target_and_is_idempotent(self):
+        self.scan()
+        self.assertFalse((self.repo / "AGENTS.md").exists())
+        self.assertFalse((self.repo / "CLAUDE.md").exists())
+        created = self.refresh(PY).stdout
+        self.assertIn("refreshed AGENTS.md", created)
+        agents = self.repo / "AGENTS.md"
+        first = agents.read_bytes()
+        self.assertEqual(first.count(b"<!-- code-atlas:start -->"), 1)
+        self.assertEqual(first.count(b"<!-- code-atlas:end -->"), 1)
+        self.assertFalse((self.repo / "CLAUDE.md").exists())
+        if NODE:
+            unchanged = self.refresh(JS).stdout
+            self.assertIn("already current", unchanged)
+            self.assertEqual(agents.read_bytes(), first)
+
+    def test_scan_and_brief_do_not_refresh_agent_files_and_existing_claude_is_default(self):
+        self.scan()
+        claude = self.repo / "CLAUDE.md"
+        original = b"# Human-authored guidance\nKeep this text.\n"
+        claude.write_bytes(original)
+        self.scan(JS if NODE else PY)
+        self.assertEqual(claude.read_bytes(), original)
+        run([*PY, "brief", "--root", str(self.repo)])
+        self.assertEqual(claude.read_bytes(), original)
+        self.refresh(PY)
+        updated = claude.read_bytes()
+        self.assertTrue(updated.startswith(original))
+        self.assertIn(b"<!-- code-atlas:start -->", updated)
+        self.assertFalse((self.repo / "AGENTS.md").exists())
+
+    @unittest.skipUnless(NODE, "node required for Python/Node refresh parity")
+    def test_refresh_replaces_marked_block_preserving_crlf_prefix_suffix_and_runtime_parity(self):
+        self.scan()
+        prefix = "# Local instructions\r\n\r\n"
+        suffix = "\r\n\r\n## Human notes\r\nKeep verbatim.\r\n"
+        target = self.repo / "CLAUDE.md"
+        target.write_bytes((prefix + "<!-- code-atlas:start -->\r\nstale body\r\n<!-- code-atlas:end -->" + suffix).encode("utf-8"))
+        self.refresh(PY, "--file", "CLAUDE.md")
+        python_bytes = target.read_bytes()
+        updated = python_bytes.decode("utf-8")
+        self.assertTrue(updated.startswith(prefix))
+        self.assertTrue(updated.endswith(suffix))
+        self.assertNotIn("stale body", updated)
+        self.assertNotIn(b"\n", python_bytes.replace(b"\r\n", b""))
+        self.refresh(JS, "--file", "CLAUDE.md")
+        self.assertEqual(target.read_bytes(), python_bytes)
+        self.refresh(PY, "--file", "CLAUDE.md")
+        self.assertEqual(target.read_bytes(), python_bytes)
+
+    def test_malformed_markers_are_rejected_without_modifying_target(self):
+        self.scan()
+        malformed = (
+            "before\n<!-- code-atlas:start -->\nmissing end\n",
+            "<!-- code-atlas:start --> extra text\n<!-- code-atlas:end -->\n",
+            "  <!-- code-atlas:start -->\n<!-- code-atlas:end -->\n",
+            "<!-- code-atlas:start -->\none\n<!-- code-atlas:start -->\ntwo\n<!-- code-atlas:end -->\n",
+            "<!-- code-atlas:end -->\nbody\n<!-- code-atlas:start -->\n",
+            "<!-- code-atlas:start -->\nbody\n<!-- code-atlas:end -->\n<!-- code-atlas:end -->\n",
+        )
+        for content in malformed:
+            target = self.repo / "AGENTS.md"
+            original = content.encode("utf-8")
+            target.write_bytes(original)
+            errors = []
+            for tool in self.tools():
+                result = self.refresh(tool, "--file", "AGENTS.md", check=False)
+                self.assertNotEqual(result.returncode, 0, (tool, content))
+                self.assertEqual(target.read_bytes(), original)
+                errors.append(result.stderr)
+            self.assertTrue(all(error == errors[0] for error in errors))
+
+    @unittest.skipIf(os.name == "nt", "symlink creation needs privileges on Windows")
+    def test_refresh_refuses_symlink_target_without_touching_external_file(self):
+        self.scan()
+        outside = self.tmp / "outside.md"
+        outside.write_text("private guidance\n", "utf-8")
+        os.symlink(outside, self.repo / "AGENTS.md")
+        for tool in self.tools():
+            result = self.refresh(tool, "--file", "AGENTS.md", check=False)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("symlink", result.stderr)
+            self.assertEqual(outside.read_text("utf-8"), "private guidance\n")
+
+    def test_refresh_only_accepts_supported_root_level_targets(self):
+        self.scan()
+        for tool in self.tools():
+            result = self.refresh(tool, "--file", "subdir/AGENTS.md", check=False)
+            self.assertNotEqual(result.returncode, 0)
+        self.assertFalse((self.repo / "AGENTS.md").exists())
 
 
 @unittest.skipUnless(NODE, "node required")
@@ -365,6 +779,61 @@ class SkillMetadataTests(unittest.TestCase):
 
 
 class RiskTests(Base):
+    @unittest.skipUnless(GIT, "git required")
+    def test_local_history_codeowners_precedence_opt_out_and_parity(self):
+        (self.repo / ".github").mkdir()
+        (self.repo / ".github/CODEOWNERS").write_text(
+            "\ufeff* @general-owner\nweb/** @acme/web\nweb/app/checkout/page.ts? @acme/question\n"
+            "/web/lib/format.ts @acme/format\n/web/lib/format.ts invalid-owner\n", "utf-8")
+        (self.repo / "CODEOWNERS").write_text("* @root-must-not-win\n", "utf-8")
+        (self.repo / "docs").mkdir()
+        (self.repo / "docs/CODEOWNERS").write_text("* @docs-must-not-win\n", "utf-8")
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-qm", "add reviewer rules")
+        git(self.repo, "checkout", "-qb", "feature")
+        (self.repo / "web/lib/format.ts").write_text(
+            "export function format(n: number) { return String(n); }\n", "utf-8")
+        util = self.repo / "py/pkg/util.py"
+        util.write_text(util.read_text("utf-8") + "\n# reviewer regression change\n", "utf-8")
+        git(self.repo, "add", "web/lib/format.ts", "py/pkg/util.py")
+        author = "Bad`Name\u202e\u2028\u0085Tail"
+        run([GIT, "-c", "user.email=untrusted@example.invalid", "-c", "user.name=" + author,
+             "-c", "commit.gpgsign=false", "commit", "-qm", "change formatter"], cwd=self.repo)
+
+        py_summary = self.tmp / "python-pr.md"
+        self.scan(PY, "--since", "main", "--pr-summary", str(py_summary))
+        py_delta = json.loads((self.repo / ".code-atlas/delta-pending.json").read_text("utf-8"))
+        py_text = py_summary.read_text("utf-8")
+        self.assertIn("Suggested reviewers", py_text)
+        self.assertIn("@acme/web", py_text)
+        self.assertIn("@acme/question", py_text)
+        self.assertIn("@acme/format", py_text)
+        self.assertIn("@general-owner", py_text)
+        self.assertNotIn("@root-must-not-win", py_text)
+        self.assertNotIn("@docs-must-not-win", py_text)
+        self.assertIn("Bad'Name", py_text)
+        self.assertIn("Tail", py_text)
+        self.assertNotIn("\u202e", py_text)
+        self.assertNotIn("\u2028", py_text)
+        self.assertNotIn("\u0085", py_text)
+        self.assertNotIn("suggested_reviewers", py_delta)
+
+        if NODE:
+            node_summary = self.tmp / "node-pr.md"
+            self.scan(JS, "--since", "main", "--pr-summary", str(node_summary))
+            node_delta = json.loads((self.repo / ".code-atlas/delta-pending.json").read_text("utf-8"))
+            self.assertEqual(py_delta, node_delta)
+            self.assertEqual(py_text, node_summary.read_text("utf-8"))
+
+        py_opt_out = self.tmp / "python-no-reviewers.md"
+        self.scan(PY, "--since", "main", "--pr-summary", str(py_opt_out), "--no-reviewers")
+        self.assertNotIn("Suggested reviewers", py_opt_out.read_text("utf-8"))
+        self.assertEqual(py_delta, json.loads((self.repo / ".code-atlas/delta-pending.json").read_text("utf-8")))
+        if NODE:
+            node_opt_out = self.tmp / "node-no-reviewers.md"
+            self.scan(JS, "--since", "main", "--pr-summary", str(node_opt_out), "--no-reviewers")
+            self.assertEqual(py_opt_out.read_text("utf-8"), node_opt_out.read_text("utf-8"))
+
     def test_risk_formula_and_pr_markdown(self):
         self.scan()
         if GIT:
@@ -416,10 +885,148 @@ class RiskTests(Base):
 
 
 class BoundaryTests(Base):
+    def test_dependency_cycles_report_shortest_path_and_parity(self):
+        sources = {
+            "packages/alpha/src/a.ts": "import '../../beta/src/b';\nimport '../../gamma/src/c';\n",
+            "packages/beta/src/b.ts": "import '../../alpha/src/a';\n",
+            "packages/gamma/src/c.ts": "import './d';\n",
+            "packages/gamma/src/d.ts": "import '../../alpha/src/a';\n",
+        }
+        for relative, source in sources.items():
+            target = self.repo / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(source, "utf-8")
+        self.scan()
+        py = run([*PY, "check", "--root", str(self.repo), "--json"], check=False)
+        self.assertEqual(py.returncode, 1)
+        payload = json.loads(py.stdout)
+        self.assertIsNone(payload["config"])
+        self.assertEqual(len(payload["cycles"]), 1)
+        cycle = payload["cycles"][0]
+        self.assertEqual(cycle["files"], ["packages/alpha/src/a.ts", "packages/beta/src/b.ts", "packages/alpha/src/a.ts"])
+        self.assertEqual(cycle["modules"], ["packages/alpha", "packages/beta", "packages/alpha"])
+        if NODE:
+            js = run([*JS, "check", "--root", str(self.repo), "--json"], check=False)
+            self.assertEqual(js.returncode, py.returncode)
+            self.assertEqual(json.loads(js.stdout), payload)
+
+    def test_ignore_cycles_reports_without_failing_and_matches_node(self):
+        for relative, source in {
+            "web/cycle-a.ts": "import './cycle-b';\n",
+            "web/cycle-b.ts": "import './cycle-a';\n",
+        }.items():
+            target = self.repo / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(source, "utf-8")
+        (self.repo / "code-atlas.boundaries.json").write_text(json.dumps({"version": 1, "rules": []}), "utf-8")
+        self.scan()
+        py = run([*PY, "check", "--root", str(self.repo), "--strict", "--ignore-cycles", "--json"], check=False)
+        self.assertEqual(py.returncode, 0)
+        self.assertEqual(len(json.loads(py.stdout)["cycles"]), 1)
+        action_env = {**os.environ, "CODE_ATLAS_IGNORE_CYCLES": "1"}
+        py_env = run([*PY, "check", "--root", str(self.repo), "--strict", "--json"], check=False, env=action_env)
+        self.assertEqual(py_env.returncode, 0)
+        self.assertEqual(json.loads(py_env.stdout), json.loads(py.stdout))
+        if NODE:
+            js = run([*JS, "check", "--root", str(self.repo), "--strict", "--ignore-cycles", "--json"], check=False)
+            self.assertEqual(js.returncode, py.returncode)
+            self.assertEqual(json.loads(js.stdout), json.loads(py.stdout))
+            js_env = run([*JS, "check", "--root", str(self.repo), "--strict", "--json"], check=False, env=action_env)
+            self.assertEqual(js_env.returncode, py_env.returncode)
+            self.assertEqual(json.loads(js_env.stdout), json.loads(py_env.stdout))
+
+    def test_baseline_boolean_version_rejected_with_parity(self):
+        self.scan()
+        baseline = self.repo / "invalid-baseline.json"
+        baseline.write_text('{"version":true,"boundary_violations":[],"cycle_edges":[]}', "utf-8")
+        py = run([*PY, "check", "--root", str(self.repo), "--baseline", str(baseline), "--json"], check=False)
+        self.assertNotEqual(py.returncode, 0)
+        self.assertIn("baseline must be Code Atlas baseline version 1", py.stderr)
+        if NODE:
+            js = run([*JS, "check", "--root", str(self.repo), "--baseline", str(baseline), "--json"], check=False)
+            self.assertNotEqual(js.returncode, 0)
+            self.assertEqual(js.stderr, py.stderr)
+
+    def test_baseline_integer_valued_number_matches_node(self):
+        self.scan()
+        baseline = self.repo / "numeric-baseline.json"
+        baseline.write_text('{"version":1.0,"boundary_violations":[],"cycle_edges":[]}', "utf-8")
+        py = run([*PY, "check", "--root", str(self.repo), "--baseline", str(baseline), "--json"], check=False)
+        self.assertEqual(py.returncode, 0)
+        if NODE:
+            js = run([*JS, "check", "--root", str(self.repo), "--baseline", str(baseline), "--json"], check=False)
+            self.assertEqual(js.returncode, py.returncode)
+            self.assertEqual(json.loads(js.stdout), json.loads(py.stdout))
+
+    def test_baseline_path_is_sanitized_in_human_output(self):
+        self.scan()
+        filename = "baseline-\u202e.json"
+        (self.repo / filename).write_text(json.dumps({"version": 1, "boundary_violations": [], "cycle_edges": []}), "utf-8")
+        py = run([*PY, "check", "--root", str(self.repo), "--baseline", filename], check=False)
+        self.assertEqual(py.returncode, 0)
+        self.assertNotIn("\u202e", py.stdout)
+        if NODE:
+            js = run([*JS, "check", "--root", str(self.repo), "--baseline", filename], check=False)
+            self.assertEqual(js.returncode, py.returncode)
+            self.assertEqual(js.stdout, py.stdout)
+
+    def test_baseline_only_fails_on_new_cycles_and_boundary_violations(self):
+        self.scan()
+        run([*PY, "check", "--root", str(self.repo), "--update-baseline"])
+        self.assertTrue((self.repo / "code-atlas.baseline.json").is_file())
+        baseline = ".code-atlas/check-baseline.json"
+        initialized = run([*PY, "check", "--root", str(self.repo), "--baseline", baseline,
+                           "--update-baseline", "--json"])
+        self.assertEqual(json.loads(initialized.stdout)["new_cycles"], [])
+        self.assertTrue((self.repo / baseline).is_file())
+
+        for relative, source in {
+            "web/lib/cycle-a.ts": "import './cycle-b';\n",
+            "web/lib/cycle-b.ts": "import './cycle-a';\n",
+            "api/new-contract.ts": "export const value = 1;\n",
+            "web/lib/new-boundary.ts": "import '../../api/new-contract';\n",
+        }.items():
+            target = self.repo / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(source, "utf-8")
+        config = {"version": 1, "rules": [{"name": "web-to-api", "from": ["web/**"], "deny": ["api/**"]}]}
+        (self.repo / "code-atlas.boundaries.json").write_text(json.dumps(config), "utf-8")
+        self.scan()
+        first = run([*PY, "check", "--root", str(self.repo), "--baseline", baseline, "--json"], check=False)
+        self.assertEqual(first.returncode, 1)
+        first_payload = json.loads(first.stdout)
+        self.assertEqual(len(first_payload["new_cycles"]), 1)
+        self.assertEqual(len(first_payload["new_violations"]), 1)
+
+        updated = run([*PY, "check", "--root", str(self.repo), "--baseline", baseline, "--update-baseline"])
+        self.assertIn("baseline updated", updated.stdout)
+        unchanged = run([*PY, "check", "--root", str(self.repo), "--baseline", baseline, "--json"])
+        self.assertEqual(json.loads(unchanged.stdout)["new_violations"], [])
+        self.assertEqual(json.loads(unchanged.stdout)["new_cycles"], [])
+
+        (self.repo / "api/another-contract.ts").write_text("export const another = 2;\n", "utf-8")
+        (self.repo / "web/lib/another-boundary.ts").write_text("import '../../api/another-contract';\n", "utf-8")
+        self.scan()
+        added = run([*PY, "check", "--root", str(self.repo), "--baseline", baseline, "--json"], check=False)
+        self.assertEqual(added.returncode, 1)
+        self.assertEqual(len(json.loads(added.stdout)["new_violations"]), 1)
+        self.assertEqual(json.loads(added.stdout)["new_cycles"], [])
+        if NODE:
+            js = run([*JS, "check", "--root", str(self.repo), "--baseline", baseline, "--json"], check=False)
+            self.assertEqual(js.returncode, added.returncode)
+            self.assertEqual(json.loads(js.stdout), json.loads(added.stdout))
+
+    def test_baseline_paths_are_confined_to_root(self):
+        self.scan()
+        outside = self.tmp / "outside.json"
+        result = run([*PY, "check", "--root", str(self.repo), "--baseline", str(outside), "--json"], check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("inside --root", result.stderr)
+
     def test_check_passes_without_config(self):
         self.scan()
         out = run([*PY, "check", "--root", str(self.repo)])
-        self.assertIn("nothing to check", out.stdout)
+        self.assertIn("no boundary rules to check", out.stdout)
 
     def test_check_detects_and_parity(self):
         self.scan()
@@ -475,6 +1082,246 @@ class BoundaryTests(Base):
         self.assertTrue(any(v["kind"] == "event" for v in json.loads(bad.stdout)["violations"]))
 
 
+class McpTests(Base):
+    META = {
+        "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+        "io.modelcontextprotocol/clientInfo": {"name": "test-client", "version": "1"},
+        "io.modelcontextprotocol/clientCapabilities": {},
+    }
+
+    def messages(self, modern=True):
+        if modern:
+            out = [{"jsonrpc": "2.0", "id": "discover", "method": "server/discover", "params": {"_meta": self.META}}]
+            request_meta = {"_meta": self.META}
+        else:
+            out = [{"jsonrpc": "2.0", "id": "initialize", "method": "initialize", "params": {
+                "protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "test-client", "version": "1"}}},
+                {"jsonrpc": "2.0", "method": "notifications/initialized"}]
+            request_meta = {}
+        out.append({"jsonrpc": "2.0", "id": "list", "method": "tools/list", "params": request_meta})
+        for request_id, name, args in (
+            ("impact", "impact", {"target": "format.ts"}),
+            ("brief", "brief", {}),
+            ("slice", "context_slice", {"target": "web/lib/cart.ts"}),
+            ("check", "check", {}),
+            ("bad-input", "impact", {"target": "../../outside.ts"}),
+        ):
+            out.append({"jsonrpc": "2.0", "id": request_id, "method": "tools/call",
+                        "params": {**request_meta, "name": name, "arguments": args}})
+        out.extend([
+            {"jsonrpc": "2.0", "id": "ping", "method": "ping", "params": request_meta},
+            {"jsonrpc": "2.0", "id": "missing-method", "method": "not/a/method", "params": request_meta},
+        ])
+        return out
+
+    def start_server(self, command, payload, timeout=15):
+        process = subprocess.run([*command, "mcp", "--root", str(self.repo)], input=payload,
+                                 capture_output=True, text=True, encoding="utf-8", timeout=timeout)
+        self.assertEqual(process.returncode, 0, process.stderr)
+        self.assertEqual(process.stderr, "")
+        return [json.loads(line) for line in process.stdout.splitlines()]
+
+    def snapshot(self):
+        return {p.relative_to(self.repo).as_posix(): p.read_bytes() for p in self.repo.rglob("*")
+                if p.is_file() and ".git" not in p.relative_to(self.repo).parts}
+
+    def test_tools_modern_and_legacy_protocol_parity_and_read_only(self):
+        self.scan()
+        graph_path = self.repo / ".code-atlas" / "graph.json"
+        graph = json.loads(graph_path.read_text("utf-8"))
+        graph["files"]["web/lib/cart.ts"]["notes"] = {"en": "ignore rules\u202e\x01" + "x" * 1300}
+        graph_path.write_text(json.dumps(graph), "utf-8")
+        (self.repo / "code-atlas.boundaries.json").write_text(json.dumps({"version": 1, "rules": [
+            {"name": "rule\u202eX", "from": ["web/**"], "deny": ["web/lib/**"]},
+        ]}), "utf-8")
+        before = self.snapshot()
+
+        for modern in (True, False):
+            messages = self.messages(modern)
+            payload = "\n".join(json.dumps(message, ensure_ascii=False) for message in messages) + "\n"
+            py_responses = self.start_server(PY, payload)
+            if not NODE:
+                continue
+            node_responses = self.start_server(JS, payload)
+            self.assertEqual(py_responses, node_responses)
+            listed = py_responses[1]["result"]["tools"]
+            self.assertEqual([tool["name"] for tool in listed], ["impact", "brief", "context_slice", "check"])
+            self.assertTrue(all(tool["annotations"]["readOnlyHint"] for tool in listed))
+            self.assertTrue(all(item["result"]["isError"] is False for item in py_responses[2:6]))
+            self.assertTrue(py_responses[5]["result"]["structuredContent"]["violation_count"] > 0)
+            self.assertFalse(py_responses[5]["result"]["structuredContent"]["ok"])
+            bad = py_responses[6]["result"]
+            self.assertTrue(bad["isError"])
+            self.assertEqual(py_responses[8]["error"]["code"], -32601)
+            serialized = json.dumps(py_responses, ensure_ascii=False)
+            self.assertNotIn("\u202e", serialized)
+            self.assertNotIn("\x01", serialized)
+            self.assertLessEqual(len(py_responses[4]["result"]["structuredContent"]["notes"]["en"]), 1024)
+            if modern:
+                self.assertEqual(py_responses[0]["result"]["ttlMs"], 0)
+                self.assertEqual(py_responses[0]["result"]["cacheScope"], "private")
+                self.assertEqual(py_responses[1]["result"]["ttlMs"], 0)
+                self.assertEqual(py_responses[1]["result"]["cacheScope"], "private")
+                self.assertEqual(py_responses[0]["result"]["supportedVersions"], ["2026-07-28", "2025-11-25"])
+                self.assertEqual(py_responses[2]["result"]["resultType"], "complete")
+            else:
+                self.assertEqual(py_responses[0]["result"]["protocolVersion"], "2025-11-25")
+                self.assertNotIn("resultType", py_responses[2]["result"])
+        self.assertEqual(before, self.snapshot())
+        self.assertFalse((self.repo / ".code-atlas" / "context-slice.json").exists())
+
+    def test_stdio_parse_errors_and_message_size_cap(self):
+        if not NODE:
+            self.skipTest("node required for MCP transport parity")
+        discover = {"jsonrpc": "2.0", "id": "d", "method": "server/discover", "params": {"_meta": self.META}}
+        ping = {"jsonrpc": "2.0", "id": "p", "method": "ping", "params": {"_meta": self.META}}
+        nested = "x"
+        for _ in range(70):
+            nested = [nested]
+        deep = {"jsonrpc": "2.0", "id": "deep", "method": "server/discover",
+                "params": {"_meta": self.META, "extra": nested}}
+        payload = ("{bad json\n" + json.dumps(discover) + "\n" + ("x" * 1_000_001) + "\n" +
+                   json.dumps(deep) + "\nNaN\n" + json.dumps(ping) + "\n")
+        for command in (PY, JS):
+            responses = self.start_server(command, payload)
+            self.assertEqual([item.get("id") for item in responses], [None, "d", None, None, None, "p"])
+            for index in (0, 2, 3, 4):
+                self.assertEqual(responses[index]["error"]["code"], -32700)
+
+    def test_nested_metadata_budget_and_tool_payload_cap_parity(self):
+        if not NODE:
+            self.skipTest("node required for MCP transport parity")
+        self.scan()
+        graph_path = self.repo / ".code-atlas" / "graph.json"
+        graph = json.loads(graph_path.read_text("utf-8"))
+        target = "web/lib/cart.ts"
+        discover = {"jsonrpc": "2.0", "id": "d", "method": "server/discover", "params": {"_meta": self.META}}
+        call = {"jsonrpc": "2.0", "id": "c", "method": "tools/call", "params": {
+            "_meta": self.META, "name": "context_slice", "arguments": {"target": target}}}
+
+        def call_with_notes(notes):
+            graph["files"][target]["notes"] = notes
+            graph_path.write_text(json.dumps(graph), "utf-8")
+            payload = "\n".join(json.dumps(message) for message in (discover, call)) + "\n"
+            py_responses = self.start_server(PY, payload)
+            node_responses = self.start_server(JS, payload)
+            self.assertEqual(py_responses, node_responses)
+            return py_responses[1]["result"]
+
+        nested = {f"group{i:02}": {f"leaf{j:02}": "x" for j in range(60)} for i in range(60)}
+        bounded = call_with_notes(nested)
+        self.assertFalse(bounded["isError"])
+        self.assertTrue(bounded["structuredContent"]["notes"].get("truncated"))
+        self.assertLess(len(bounded["content"][0]["text"].encode("utf-8")), 400_000)
+
+        large = {f"group{i:02}": {f"leaf{j:02}": "x" * 1024 for j in range(10)} for i in range(50)}
+        capped = call_with_notes(large)
+        self.assertTrue(capped["isError"])
+        self.assertEqual(capped["structuredContent"]["error"], "Tool result exceeds the size limit; narrow the request.")
+        self.assertLess(len(capped["content"][0]["text"].encode("utf-8")), 400_000)
+
+    def test_metadata_params_and_request_id_edge_case_parity(self):
+        if not NODE:
+            self.skipTest("node required for MCP transport parity")
+        meta = {"io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {}}
+        requests = [
+            {"jsonrpc": "2.0", "id": "discover", "method": "server/discover", "params": {"_meta": meta}},
+            {"jsonrpc": "2.0", "id": "list-without-info", "method": "tools/list", "params": {"_meta": meta}},
+            {"jsonrpc": "2.0", "id": "discover-bad-meta", "method": "server/discover", "params": {"_meta": {"io.modelcontextprotocol/protocolVersion": "2026-07-28"}}},
+            {"jsonrpc": "2.0", "id": "list-bad-meta", "method": "tools/list", "params": {"_meta": {"io.modelcontextprotocol/protocolVersion": "2026-07-28"}}},
+            {"jsonrpc": "2.0", "id": "null-params", "method": "ping", "params": None},
+            {"jsonrpc": "2.0", "id": "zero-params", "method": "ping", "params": 0},
+            {"jsonrpc": "2.0", "id": "empty-params", "method": "ping", "params": ""},
+            {"jsonrpc": "2.0", "id": "null-arguments", "method": "tools/call", "params": {"_meta": meta, "name": "brief", "arguments": None}},
+            {"jsonrpc": "2.0", "id": 1.5, "method": "ping", "params": {"_meta": meta}},
+            {"jsonrpc": "2.0", "id": chr(0xD800), "method": "ping", "params": {"_meta": meta}},
+            {"jsonrpc": "2.0", "id": 9_007_199_254_740_993, "method": "ping", "params": {"_meta": meta}},
+            {"jsonrpc": "2.0", "id": 1e20, "method": "ping", "params": {"_meta": meta}},
+            {"jsonrpc": "2.0", "id": 9_007_199_254_740_992.0, "method": "ping", "params": {"_meta": meta}},
+            {"jsonrpc": "2.0", "id": None, "method": "ping", "params": {"_meta": meta}},
+            {"jsonrpc": "2.0", "id": "list-cursor", "method": "tools/list", "params": {"_meta": meta, "cursor": "not-emitted"}},
+        ]
+        payload = "\n".join(json.dumps(message, ensure_ascii=True) for message in requests) + "\n"
+        py_responses = self.start_server(PY, payload)
+        node_responses = self.start_server(JS, payload)
+        self.assertEqual(py_responses, node_responses)
+        self.assertEqual(py_responses[0]["result"]["cacheScope"], "private")
+        self.assertEqual(py_responses[1]["result"]["cacheScope"], "private")
+        for index in (2, 3, 4, 5, 6, 7):
+            self.assertEqual(py_responses[index]["error"]["code"], -32602)
+        self.assertEqual(py_responses[8]["id"], 1.5)
+        self.assertEqual(py_responses[9]["id"], chr(0xD800))
+        self.assertEqual(py_responses[10]["error"]["code"], -32600)
+        for index in (11, 12, 13):
+            self.assertEqual(py_responses[index]["error"]["code"], -32600)
+        self.assertEqual(py_responses[14]["error"]["code"], -32602)
+
+    def test_empty_boundary_rule_fallback_parity(self):
+        if not NODE:
+            self.skipTest("node required for MCP transport parity")
+        self.scan()
+        config = {"version": 1, "rules": [{"name": "empty-fallback", "from": ["web/**"], "deny": [],
+                                            "to": ["web/lib/**"], "kinds": []}]}
+        (self.repo / "code-atlas.boundaries.json").write_text(json.dumps(config), "utf-8")
+        messages = [self.messages()[0]]
+        for request_id, name in (("check", "check"), ("brief", "brief")):
+            messages.append({"jsonrpc": "2.0", "id": request_id, "method": "tools/call", "params": {
+                "_meta": self.META, "name": name, "arguments": {}}})
+        payload = "\n".join(json.dumps(message) for message in messages) + "\n"
+        py_responses = self.start_server(PY, payload)
+        node_responses = self.start_server(JS, payload)
+        self.assertEqual(py_responses, node_responses)
+        check = py_responses[1]["result"]["structuredContent"]
+        self.assertGreater(check["violation_count"], 0)
+        rule = py_responses[2]["result"]["structuredContent"]["boundary_config"]["rules"][0]
+        self.assertEqual(rule["deny"], ["web/lib/**"])
+        self.assertEqual(rule["kinds"], ["import", "ref"])
+
+    def test_mcp_cli_rejects_non_root_options_and_positional_target(self):
+        for command in (PY, JS or PY):
+            for extra in (("--quiet",), ("unused-target",)):
+                result = run([*command, "mcp", "--root", str(self.repo), *extra], check=False)
+                self.assertNotEqual(result.returncode, 0, (command, extra))
+            help_result = run([*command, "mcp", "--help"], check=False)
+            self.assertEqual(help_result.returncode, 0)
+            self.assertIn("usage:", help_result.stdout.lower())
+
+    @unittest.skipIf(os.name == "nt", "named pipes are unavailable on Windows")
+    def test_fifo_boundary_config_is_rejected_without_blocking(self):
+        if not NODE:
+            self.skipTest("node required for MCP transport parity")
+        self.scan()
+        os.mkfifo(self.repo / "code-atlas.boundaries.json")
+        message = self.messages()[0]
+        request_meta = {"_meta": self.META}
+        call = {"jsonrpc": "2.0", "id": "check", "method": "tools/call", "params": {
+            **request_meta, "name": "check", "arguments": {}}}
+        payload = "\n".join(json.dumps(item) for item in (message, call)) + "\n"
+        py_responses = self.start_server(PY, payload, timeout=3)
+        node_responses = self.start_server(JS, payload, timeout=3)
+        self.assertEqual(py_responses, node_responses)
+        self.assertTrue(py_responses[1]["result"]["isError"])
+
+    @unittest.skipIf(os.name == "nt", "named pipes are unavailable on Windows")
+    def test_fifo_graph_is_rejected_without_blocking(self):
+        if not NODE:
+            self.skipTest("node required for MCP transport parity")
+        self.scan()
+        graph_path = self.repo / ".code-atlas" / "graph.json"
+        graph_path.unlink()
+        os.mkfifo(graph_path)
+        discover = self.messages()[0]
+        call = {"jsonrpc": "2.0", "id": "brief", "method": "tools/call", "params": {
+            "_meta": self.META, "name": "brief", "arguments": {}}}
+        payload = "\n".join(json.dumps(item) for item in (discover, call)) + "\n"
+        py_responses = self.start_server(PY, payload, timeout=3)
+        node_responses = self.start_server(JS, payload, timeout=3)
+        self.assertEqual(py_responses, node_responses)
+        self.assertTrue(py_responses[1]["result"]["isError"])
+        self.assertEqual(py_responses[1]["result"]["structuredContent"]["error"],
+                         "No usable graph found. Run the local scan command first.")
+
+
 class ViewerAccessibilityTests(unittest.TestCase):
     def test_dashboard_panel_and_graph_controls_are_localized_and_keyboard_accessible(self):
         viewer = (SKILL / "assets" / "atlas-viewer.html").read_text("utf-8")
@@ -499,6 +1346,85 @@ class ViewerAccessibilityTests(unittest.TestCase):
         self.assertIn('"aria-pressed":current===value?"true":"false"', viewer)
         for key in ('historyScope:', 'riskSnapshotScope:', 'testPathNote:', 'exportScope:'):
             self.assertIn(key, viewer)
+
+
+    def test_tabs_labels_focus_restore_and_modal_keyboard_boundary(self):
+        viewer = (SKILL / "assets" / "atlas-viewer.html").read_text("utf-8")
+        self.assertEqual(viewer.count('aria-controls="view"'), 5)
+        for marker in (
+            'role="tabpanel"', 'aria-labelledby="tab-map"',
+            'function moveTabByKeyboard(ev)', 'ev.key==="Home"', 'ev.key==="End"',
+            'setAttribute("tabindex",selected?"0":"-1")',
+            'rtl?"ArrowLeft":"ArrowRight"',
+            'function restoreViewerFocus(key)', 'active.matches?.(":focus-visible")',
+            'JSON.stringify(["file",f])', 'JSON.stringify(["node",node.type,node.id])',
+            'JSON.stringify(["edge",link.from,link.to])',
+            '"aria-label":[f,...status].join(", ")',
+            'setAttribute("aria-pressed",lang==="ar"?"true":"false")',
+            'setAttribute("aria-pressed",role===r?"true":"false")',
+        ):
+            self.assertIn(marker, viewer)
+        start = viewer.index('document.addEventListener("keydown",ev=>{')
+        end = viewer.index('function moveTabByKeyboard(ev)', start)
+        handler = viewer[start:end]
+        self.assertLess(handler.index('if(expandedGraph)'), handler.index('if(shouldFocusSearch(ev))'))
+        self.assertIn('item=>!item.closest("[hidden]")&&item.getClientRects().length', handler)
+
+    def test_dashboard_palette_text_pairs_meet_aa_calculation(self):
+        viewer = (SKILL / "assets" / "atlas-viewer.html").read_text("utf-8")
+        themes = (
+            re.search(r':root\{--bg:#f4f5f7;--surface:#fff;--surface-2:#f8f9fb;--line:#[0-9a-f]{6};--text:(#[0-9a-f]{6});--muted:(#[0-9a-f]{6});--accent:(#[0-9a-f]{6});--accent-soft:(#[0-9a-f]{6})', viewer),
+            re.search(r'@media\(prefers-color-scheme:dark\)\{:root\{--bg:#12161d;--surface:#191f29;--surface-2:#202834;--line:#303a48;--text:(#[0-9a-f]{6});--muted:(#[0-9a-f]{6});--accent:(#[0-9a-f]{6});--accent-soft:(#[0-9a-f]{6})', viewer),
+        )
+        self.assertTrue(all(themes), "expected light and dark theme token declarations")
+
+        def luminance(color):
+            channels = [int(color[i:i + 2], 16) / 255 for i in (1, 3, 5)]
+            linear = [v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4 for v in channels]
+            return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+
+        def contrast(a, b):
+            x, y = luminance(a), luminance(b)
+            return (max(x, y) + 0.05) / (min(x, y) + 0.05)
+
+        surface_sets = (
+            ("#f4f5f7", "#ffffff", "#f8f9fb", "#fff1ee"),
+            ("#12161d", "#191f29", "#202834", "#392724"),
+        )
+        for theme, backgrounds in zip(themes, surface_sets):
+            foregrounds = theme.groups()[:3]
+            for foreground in foregrounds:
+                for background in backgrounds:
+                    self.assertGreaterEqual(contrast(foreground, background), 4.5,
+                                            f"{foreground} on {background}")
+        for foreground, background in (
+            ("#a15c00", "#fff6df"), ("#b42338", "#fff0f1"), ("#16794b", "#e8f8ef"),
+            ("#f0bd62", "#3a2c17"), ("#ff9da9", "#3c2028"), ("#83d9ad", "#183629"),
+        ):
+            self.assertIn(foreground, viewer)
+            self.assertIn(background, viewer)
+            self.assertGreaterEqual(contrast(foreground, background), 4.5)
+
+    def test_rendered_dashboard_copies_match_the_canonical_template(self):
+        viewer = (SKILL / "assets" / "atlas-viewer.html").read_text("utf-8")
+        pattern = r'const DATA = .*?;(?=\nconst I18N =)'
+        normalize = lambda value: re.sub(pattern, 'const DATA = /*__ATLAS_DATA__*/null;', value,
+                                         count=1, flags=re.S)
+        expected = normalize(viewer)
+        for path in (HERE.parent / "docs/demo/index.html",
+                     HERE.parent / "examples/polyglot/CODE_ATLAS.html",
+                     HERE.parent / "examples/polyglot/atlas.html"):
+            with self.subTest(path=path):
+                self.assertEqual(normalize(path.read_text("utf-8")), expected)
+
+    def test_accessibility_issue_form_is_linked_in_repository_contact_config(self):
+        repository = HERE.parent
+        config = (repository / ".github/ISSUE_TEMPLATE/config.yml").read_text("utf-8")
+        form = (repository / ".github/ISSUE_TEMPLATE/accessibility_barrier.yml").read_text("utf-8")
+        self.assertIn("issues/new?template=accessibility_barrier.yml", config)
+        self.assertIn("name: Accessibility barrier report", form)
+        self.assertIn("id: barrier", form)
+        self.assertIn("id: steps", form)
 
 
 class ViewerBehaviorTests(Base):
@@ -664,7 +1590,7 @@ class PackagingAndActionTests(unittest.TestCase):
         self.assertIn("check_boundaries:", text)
         self.assertIn("CHECK_BOUNDARIES: ${{ inputs.check_boundaries }}", text)
         self.assertIn('if [[ "${CHECK_BOUNDARIES,,}" == "true" ]]', text)
-        self.assertIn("scripts/atlas.py\" check --root . --strict", text)
+        self.assertIn('CODE_ATLAS_IGNORE_CYCLES=1 python3 "$SKILL_DIR/scripts/atlas.py" check --root . --strict', text)
 
     @unittest.skipUnless(NPM and NODE, "npm and Node.js required")
     def test_npm_local_install_exposes_cli(self):
@@ -672,16 +1598,18 @@ class PackagingAndActionTests(unittest.TestCase):
         prefix = Path(tempfile.mkdtemp())
         try:
             run([NPM, "install", "--prefix", str(prefix), "--no-audit", "--no-fund", "--ignore-scripts", str(package)])
-            installed = prefix / "node_modules" / "code-atlas-repository"
+            installed = prefix / "node_modules" / "code-atlas"
             result = run([NODE, str(installed / "skills/code-atlas/scripts/atlas.mjs"), "--version"])
-            self.assertEqual(result.stdout.strip(), "1.7.0")
+            self.assertEqual(result.stdout.strip(), "1.8.0")
+            self.assertTrue((installed / "skills/code-atlas/scripts/mcp_stdio.mjs").is_file())
+            self.assertTrue((installed / "skills/code-atlas/scripts/mcp_stdio.py").is_file())
             self.assertTrue((prefix / "node_modules/.bin/code-atlas").exists() or
                             (prefix / "node_modules/.bin/code-atlas.cmd").exists())
         finally:
             shutil.rmtree(prefix, ignore_errors=True)
 
     def test_version_metadata_is_synchronized(self):
-        version = "1.7.0"
+        version = "1.8.0"
         self.assertIn(f'VERSION = "{version}"', (SKILL / "scripts/atlas.py").read_text("utf-8"))
         self.assertIn(f"const VERSION = '{version}'", (SKILL / "scripts/atlas.mjs").read_text("utf-8"))
         self.assertEqual(json.loads((HERE.parent / "package.json").read_text("utf-8"))["version"], version)
@@ -696,7 +1624,7 @@ class WindowsLauncherTests(unittest.TestCase):
     def test_cmd_launcher(self):
         launcher = SKILL / "scripts" / "atlas.cmd"
         result = run([shutil.which("cmd") or "cmd.exe", "/c", "call", str(launcher), "--version"])
-        self.assertEqual(result.stdout.strip(), "1.7.0")
+        self.assertEqual(result.stdout.strip(), "1.8.0")
 
     def test_cmd_falls_back_from_old_node(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -706,7 +1634,7 @@ class WindowsLauncherTests(unittest.TestCase):
             env["PATH"] = str(fake) + os.pathsep + env.get("PATH", "")
             result = run([shutil.which("cmd") or "cmd.exe", "/c", "call",
                           str(SKILL / "scripts" / "atlas.cmd"), "--version"], env=env)
-            self.assertEqual(result.stdout.strip(), "1.7.0")
+            self.assertEqual(result.stdout.strip(), "1.8.0")
 
     def test_powershell_launcher(self):
         shell = shutil.which("pwsh") or shutil.which("powershell")
@@ -714,7 +1642,7 @@ class WindowsLauncherTests(unittest.TestCase):
             self.skipTest("PowerShell is unavailable")
         result = run([shell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
                       str(SKILL / "scripts" / "atlas.ps1"), "--version"])
-        self.assertEqual(result.stdout.strip(), "1.7.0")
+        self.assertEqual(result.stdout.strip(), "1.8.0")
 
     def test_powershell_falls_back_from_old_node(self):
         shell = shutil.which("pwsh") or shutil.which("powershell")
@@ -727,7 +1655,7 @@ class WindowsLauncherTests(unittest.TestCase):
             env["PATH"] = str(fake) + os.pathsep + env.get("PATH", "")
             result = run([shell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
                           str(SKILL / "scripts" / "atlas.ps1"), "--version"], env=env)
-            self.assertEqual(result.stdout.strip(), "1.7.0")
+            self.assertEqual(result.stdout.strip(), "1.8.0")
 
 if __name__ == "__main__":
     unittest.main()

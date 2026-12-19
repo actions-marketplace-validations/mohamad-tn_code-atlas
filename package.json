@@ -1,9 +1,28 @@
 {
-  "name": "code-atlas-repository",
-  "version": "1.7.0",
-  "private": true,
+  "name": "code-atlas",
+  "version": "1.8.0",
   "description": "Offline, dependency-aware code maps and impact analysis for AI coding agents.",
   "license": "MIT",
+  "author": "Mohamad Tonbary",
+  "homepage": "https://mohamad-tn.github.io/code-atlas/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/mohamad-tn/code-atlas.git"
+  },
+  "bugs": {
+    "url": "https://github.com/mohamad-tn/code-atlas/issues"
+  },
+  "keywords": [
+    "code-atlas",
+    "code-map",
+    "dependency-graph",
+    "impact-analysis",
+    "ai-agents",
+    "mcp",
+    "static-analysis",
+    "architecture",
+    "cli"
+  ],
   "engines": {
     "node": ">=18"
   },
@@ -16,9 +35,16 @@
     "skills/code-atlas/references/**",
     "skills/code-atlas/scripts/atlas.mjs",
     "skills/code-atlas/scripts/atlas.py",
+    "skills/code-atlas/scripts/mcp_stdio.mjs",
+    "skills/code-atlas/scripts/mcp_stdio.py",
     "skills/code-atlas/scripts/atlas.cmd",
     "skills/code-atlas/scripts/atlas.ps1",
     "skills/code-atlas/scripts/install_hooks.sh",
-    "LICENSE"
-  ]
+    "LICENSE",
+    "README.md"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  }
 }
