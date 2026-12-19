@@ -209,6 +209,8 @@ code-atlas scan --root .                                  # Build/update the inc
 code-atlas render --root . --lang en                      # Write reports and dashboard (use ar for Arabic)
 code-atlas impact src/lib/cart.ts --root .                # Dependents and detected tests
 code-atlas slice src/lib/cart.ts --root .                 # Compact context for one file
+code-atlas brief --root .                                 # Compact agent-oriented repository summary
+code-atlas brief --root . --json --max-chars 6000         # Bounded machine-readable summary
 code-atlas check --root .                                 # Check dependency cycles and configured boundaries
 code-atlas check --root . --update-baseline               # Write current findings to code-atlas.baseline.json
 code-atlas check --root . --baseline code-atlas.baseline.json # Fail only on new findings
@@ -238,6 +240,7 @@ If `.code-atlas/.gitignore` is absent, Code Atlas creates it with `*` to ignore 
 ## Use the other analysis commands
 
 - **Impact:** `code-atlas impact path/to/file.ts --root .` lists detected files that depend on the target, ordered by distance, plus test files reachable in the graph. `--depth N` limits traversal; `--json` emits machine-readable output.
+- **Agent brief:** `code-atlas brief --root .` prints a deterministic Markdown orientation summary; add `--json` for structured output and `--max-chars N` for a character budget (default 6,000; maximum 1,000,000). The budget counts Unicode code points, including the final newline. Very small limits may be rejected if the required summary structure cannot fit. The brief uses the saved graph and known root test metadata; it does not scan, write files, make network calls or run suggested test commands. Test commands, entry points, boundary rules and risk scores are heuristic; review any suggested command before running it. Risk uses the existing `reach + churn + untested` score and local Git history for the last 90 days.
 - **Agent context:** `code-atlas slice path/to/file.ts --root .` provides a compact context view before editing.
 - **Architecture checks:** `code-atlas check --root .` reports detected import/type-reference cycles (with shortest file paths) and configured boundary violations. Use `--update-baseline` to write the trackable root-level `code-atlas.baseline.json`, review and commit it, then pass `--baseline code-atlas.baseline.json` so CI fails only on new cycles or boundary violations. Baselines are explicit, root-confined files; cycle/module detection is heuristic and covers detected edges only. Add `code-atlas.boundaries.json` at the repository root to configure boundary rules. See [`boundaries.md`](skills/code-atlas/references/boundaries.md). The GitHub Action's existing `check_boundaries: true` gate continues to fail only on boundary violations (while reporting cycles); use the CLI to enforce cycles or compare against a baseline.
 - **Changed files:** `scan --since origin/main` compares a Git range; `--pr-summary PATH` also writes a Markdown impact summary.

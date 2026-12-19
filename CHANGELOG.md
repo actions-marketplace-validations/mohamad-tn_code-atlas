@@ -5,9 +5,16 @@ All notable changes follow [Keep a Changelog](https://keepachangelog.com/) and [
 ## [Unreleased]
 
 ### Added
+- Add `atlas brief` for deterministic Markdown/JSON repository summaries with module, entry-point, risk, boundary and test guidance, plus a bounded `--max-chars` option.
 - `check` now reports shortest detected import/type-reference cycle paths and supports baselines so existing cycles and boundary violations do not fail checks.
 - The GitHub Action preserves its boundary-only failure gate while still reporting cycles; baseline/config paths are sanitized in human-readable check output.
 - Added Python/Node parity tests and documented cycle checks and baseline workflows in English, Arabic, the skill, and output schemas.
+
+### Security
+- Sanitize and cap repository-derived brief strings, including unpaired Unicode surrogates; suggested test commands are review-only and are never executed.
+
+### Fixed
+- Detect current `bun.lock` projects when suggesting tests and reject unsupported `brief` options consistently in Python and Node.
 
 ## [1.7.0] - 2026-12-14
 

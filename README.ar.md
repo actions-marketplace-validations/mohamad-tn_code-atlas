@@ -200,6 +200,8 @@ code-atlas scan --root .                                  # بناء/تحديث 
 code-atlas render --root . --lang ar                      # التقارير واللوحة (استخدم en للإنجليزية)
 code-atlas impact src/lib/cart.ts --root .                # الملفات المتأثرة والاختبارات المكتشفة
 code-atlas slice src/lib/cart.ts --root .                 # سياق موجز لملف
+code-atlas brief --root .                                 # ملخص موجز للمستودع موجّه للوكلاء
+code-atlas brief --root . --json --max-chars 6000         # ملخص منظّم ضمن حد للحجم
 code-atlas check --root .                                 # فحص دورات الاعتماد والحدود المعرّفة
 code-atlas check --root . --update-baseline               # كتابة النتائج الحالية في code-atlas.baseline.json
 code-atlas check --root . --baseline code-atlas.baseline.json # الفشل عند ظهور نتائج جديدة فقط
@@ -229,6 +231,7 @@ code-atlas scan --root . --since origin/main --pr-summary atlas-pr.md
 ## أوامر التحليل الأخرى
 
 - **الأثر:** `code-atlas impact path/to/file.ts --root .` يعرض الملفات التي تعتمد على الملف المستهدف بحسب المسافة، وملفات الاختبار التي يصلها مسار اعتماد. يحد `--depth N` نطاق البحث، ويُخرج `--json` بيانات قابلة للمعالجة.
+- **ملخص الوكيل:** يطبع `code-atlas brief --root .` ملخصًا تعريفيًا حتميًا بصيغة Markdown؛ أضف `--json` للبيانات المنظّمة و`--max-chars N` لتحديد الميزانية (الافتراضي 6,000 والحد الأقصى 1,000,000). تُحسب الميزانية بنقاط Unicode وتشمل محرف السطر الأخير؛ وقد تُرفض الحدود الصغيرة جدًا إن لم تتسع لبنية الملخص المطلوبة. يستخدم الأمر الخريطة المحفوظة وبيانات الاختبارات المعروفة من ملفات الجذر، ولا يعيد المسح أو يكتب ملفات أو يتصل بالشبكة أو يشغّل أوامر الاختبار المقترحة. أوامر الاختبار ونقاط الدخول وقواعد الحدود ودرجات المخاطر استدلالية؛ راجع أي أمر مقترح قبل تشغيله. تستخدم المخاطر الصيغة القائمة `reach + churn + untested` وسجل Git المحلي لآخر 90 يومًا.
 - **سياق الوكيل:** `code-atlas slice path/to/file.ts --root .` يعرض سياقًا مركزًا قبل تعديل الملف.
 - **فحوص المعمارية:** يعرض `code-atlas check --root .` دورات الاستيراد ومراجع الأنواع المكتشفة (مع أقصر مسارات الملفات) ومخالفات الحدود المعرّفة. يكتب `--update-baseline` ملف `code-atlas.baseline.json` القابل للتتبع في جذر المستودع؛ راجعه وأودعه، ثم مرّره عبر `--baseline code-atlas.baseline.json` كي يفشل CI عند الدورات أو مخالفات الحدود الجديدة فقط. يجب أن يبقى ملف خط الأساس داخل `--root`، كما أن كشف الدورات/الوحدات تقديري ويعتمد العلاقات المكتشفة فقط. أضف `code-atlas.boundaries.json` إلى جذر المستودع لضبط قواعد الحدود. راجع [`boundaries.md`](skills/code-atlas/references/boundaries.md). يحافظ خيار `check_boundaries: true` في إجراء GitHub على سلوكه السابق: يفشل عند مخالفات الحدود، ويعرض الدورات دون أن يفشل بسببها؛ استخدم CLI لفرض فحوص الدورات أو المقارنة بخط أساس.
 - **التغييرات:** يقارن `scan --since origin/main` نطاقًا في Git، ويكتب الخيار `--pr-summary PATH` تقرير أثر Markdown إضافيًا.
